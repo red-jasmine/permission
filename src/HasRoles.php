@@ -15,9 +15,48 @@ trait HasRoles
 {
     use \Spatie\Permission\Traits\HasRoles;
 
+    /**
+     * 获取权限团队的 ID（兼容旧版本）
+     * 
+     * @return int
+     * @deprecated 使用 getPermissionsTeam() 替代
+     */
     public function getPermissionsTeamId() : int
     {
-        return getPermissionsTeamId() ?? 0;
+        $team = $this->getPermissionsTeam();
+        return $team['id'] ?? 0;
+    }
+
+    /**
+     * 获取权限团队信息（多态支持）
+     * 
+     * @return array{type: string, id: string}
+     */
+    public function getPermissionsTeam() : array
+    {
+        if (function_exists('getPermissionsTeam')) {
+            $team = getPermissionsTeam();
+            if (is_array($team) && isset($team['type']) && isset($team['id'])) {
+                return [
+                    'type' => (string) $team['type'],
+                    'id' => (string) $team['id'],
+                ];
+            }
+        }
+        
+        // 兼容旧版本
+        if (function_exists('getPermissionsTeamId')) {
+            $teamId = getPermissionsTeamId();
+            if ($teamId) {
+                return [
+                    'type' => '',
+                    'id' => (string) $teamId,
+                ];
+            }
+        }
+        
+        // 返回空字符串表示全局角色（因为主键不能包含 null）
+        return ['type' => '', 'id' => ''];
     }
 
     public function roles() : BelongsToMany
@@ -34,12 +73,29 @@ trait HasRoles
             return $relation;
         }
 
-        $teamsKey = app(PermissionRegistrar::class)->teamsKey;
-        $relation->withPivot($teamsKey);
-        $teamField = config('permission.table_names.roles').'.'.$teamsKey;
+        $team = $this->getPermissionsTeam();
+        $relation->withPivot(['team_type', 'team_id']);
 
-        return $relation->wherePivot($teamsKey,  $this->getPermissionsTeamId())
-                        ->where(fn($q) => $q->whereNull($teamField)->orWhere($teamField,  $this->getPermissionsTeamId()));
+        // 多态 team 查询：匹配 pivot 表中的 team_type 和 team_id
+        // 注意：全局角色使用空字符串 '' 而不是 null（因为主键不能包含 null）
+        if ($team['type'] && $team['id']) {
+            // 查询匹配当前 team 的角色，或者全局角色（pivot 中 team 为空字符串）
+            return $relation->where(function ($query) use ($team) {
+                $query->where(function ($q) use ($team) {
+                    // 匹配当前 team
+                    $q->wherePivot('team_type', $team['type'])
+                      ->wherePivot('team_id', $team['id']);
+                })->orWhere(function ($q) {
+                    // 或者全局角色（pivot 中 team 为空字符串）
+                    $q->wherePivot('team_type', '')
+                      ->wherePivot('team_id', '');
+                });
+            });
+        } else {
+            // 如果没有 team，只查询全局角色（pivot 中 team 为空字符串）
+            return $relation->wherePivot('team_type', '')
+                           ->wherePivot('team_id', '');
+        }
     }
 
     /**
@@ -54,8 +110,13 @@ trait HasRoles
         $roles = $this->collectRoles($roles);
 
         $model     = $this->getModel();
+        $team = $this->getPermissionsTeam();
+        // 如果没有 team，使用空字符串（因为主键不能包含 null）
         $teamPivot = app(PermissionRegistrar::class)->teams && !is_a($this, Permission::class) ?
-            [app(PermissionRegistrar::class)->teamsKey => $this->getPermissionsTeamId()] : [];
+            [
+                'team_type' => $team['type'] ?? '',
+                'team_id' => $team['id'] ?? '',
+            ] : [];
 
         if ($model->exists) {
             if (app(PermissionRegistrar::class)->teams) {

@@ -5,7 +5,8 @@ namespace RedJasmine\Permission;
 use Illuminate\Support\Facades\Gate;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
-use Spatie\Permission\Models\Role;
+use Spatie\Permission\Contracts\Role as RoleContract;
+use RedJasmine\Permission\Models\Role;
 
 class PermissionPackageServiceProvider extends PackageServiceProvider
 {
@@ -31,6 +32,13 @@ class PermissionPackageServiceProvider extends PackageServiceProvider
 
     public function packageBooted():void
     {
-      Gate::policy(Role::class, \RedJasmine\Permission\RolePolicy::class);
+        // 注册自定义 Role 模型
+        $this->app->bind(RoleContract::class, Role::class);
+        $this->app->bind(\Spatie\Permission\Models\Role::class, Role::class);
+        
+        // 更新配置
+        config()->set('permission.models.role', Role::class);
+        
+        Gate::policy(Role::class, \RedJasmine\Permission\RolePolicy::class);
     }
 }

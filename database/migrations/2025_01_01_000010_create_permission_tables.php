@@ -18,7 +18,6 @@ return new class extends Migration
         $pivotPermission = $columnNames['permission_pivot_key'] ?? 'permission_id';
 
         throw_if(empty($tableNames), Exception::class, 'Error: config/permission.php not loaded. Run [php artisan config:clear] and try again.');
-        throw_if($teams && empty($columnNames['team_foreign_key'] ?? null), Exception::class, 'Error: team_foreign_key on config/permission.php not loaded. Run [php artisan config:clear] and try again.');
 
         Schema::create($tableNames['permissions'], static function (Blueprint $table) {
             // $table->engine('InnoDB');
@@ -34,14 +33,19 @@ return new class extends Migration
             // $table->engine('InnoDB');
             $table->bigIncrements('id'); // role id
             if ($teams || config('permission.testing')) { // permission.testing is a fix for sqlite testing
-                $table->unsignedBigInteger($columnNames['team_foreign_key'])->nullable();
-                $table->index($columnNames['team_foreign_key'], 'roles_team_foreign_key_index');
+                // roles 表中可以使用 nullable，因为这里不是主键的一部分
+                // 限制长度以避免索引长度超限：team_type 32字符，team_id 64字符
+                $table->string('team_type', 32)->nullable();
+                $table->string('team_id', 64)->nullable();
+                $table->index(['team_type', 'team_id'], 'roles_team_type_team_id_index');
             }
-            $table->string('name');       // For MyISAM use string('name', 225); // (or 166 for InnoDB with Redundant/Compact row format)
-            $table->string('guard_name'); // For MyISAM use string('guard_name', 25);
+            // 限制 name 字段长度以避免唯一索引长度超限（utf8mb4 下 191 字符是安全的）
+            $table->string('name', 191);       // For MyISAM use string('name', 225); // (or 166 for InnoDB with Redundant/Compact row format)
+            $table->string('guard_name', 25); // For MyISAM use string('guard_name', 25);
             $table->timestamps();
             if ($teams || config('permission.testing')) {
-                $table->unique([$columnNames['team_foreign_key'], 'name', 'guard_name']);
+                // 唯一索引：team_type(32) + team_id(64) + name(191) + guard_name(25) = 约 1248 字节，在 3072 字节限制内
+                $table->unique(['team_type', 'team_id', 'name', 'guard_name'], 'roles_team_type_team_id_name_guard_name_unique');
             } else {
                 $table->unique(['name', 'guard_name']);
             }
@@ -54,15 +58,19 @@ return new class extends Migration
             $table->unsignedBigInteger($columnNames['model_morph_key']);
             $table->index([$columnNames['model_morph_key'], 'model_type'], 'model_has_permissions_model_id_model_type_index');
 
-            $table->foreign($pivotPermission)
-                  ->references('id') // permission id
-                  ->on($tableNames['permissions'])
-                  ->onDelete('cascade');
+            // 不使用外键，由程序内部处理
+            // $table->foreign($pivotPermission)
+            //       ->references('id') // permission id
+            //       ->on($tableNames['permissions'])
+            //       ->onDelete('cascade');
             if ($teams) {
-                $table->unsignedBigInteger($columnNames['team_foreign_key']);
-                $table->index($columnNames['team_foreign_key'], 'model_has_permissions_team_foreign_key_index');
+                // 使用空字符串代替 null，因为主键不能包含 null
+                // 限制长度以避免索引长度超限：team_type 32字符，team_id 64字符
+                $table->string('team_type', 32)->default('');
+                $table->string('team_id', 64)->default('');
+                $table->index(['team_type', 'team_id'], 'model_has_permissions_team_type_team_id_index');
 
-                $table->primary([$columnNames['team_foreign_key'], $pivotPermission, $columnNames['model_morph_key'], 'model_type'],
+                $table->primary(['team_type', 'team_id', $pivotPermission, $columnNames['model_morph_key'], 'model_type'],
                     'model_has_permissions_permission_model_type_primary');
             } else {
                 $table->primary([$pivotPermission, $columnNames['model_morph_key'], 'model_type'],
@@ -78,15 +86,19 @@ return new class extends Migration
             $table->unsignedBigInteger($columnNames['model_morph_key']);
             $table->index([$columnNames['model_morph_key'], 'model_type'], 'model_has_roles_model_id_model_type_index');
 
-            $table->foreign($pivotRole)
-                  ->references('id') // role id
-                  ->on($tableNames['roles'])
-                  ->onDelete('cascade');
+            // 不使用外键，由程序内部处理
+            // $table->foreign($pivotRole)
+            //       ->references('id') // role id
+            //       ->on($tableNames['roles'])
+            //       ->onDelete('cascade');
             if ($teams) {
-                $table->unsignedBigInteger($columnNames['team_foreign_key']);
-                $table->index($columnNames['team_foreign_key'], 'model_has_roles_team_foreign_key_index');
+                // 使用空字符串代替 null，因为主键不能包含 null
+                // 限制长度以避免索引长度超限：team_type 32字符，team_id 64字符
+                $table->string('team_type', 32)->default('');
+                $table->string('team_id', 64)->default('');
+                $table->index(['team_type', 'team_id'], 'model_has_roles_team_type_team_id_index');
 
-                $table->primary([$columnNames['team_foreign_key'], $pivotRole, $columnNames['model_morph_key'], 'model_type'],
+                $table->primary(['team_type', 'team_id', $pivotRole, $columnNames['model_morph_key'], 'model_type'],
                     'model_has_roles_role_model_type_primary');
             } else {
                 $table->primary([$pivotRole, $columnNames['model_morph_key'], 'model_type'],
@@ -98,15 +110,16 @@ return new class extends Migration
             $table->unsignedBigInteger($pivotPermission);
             $table->unsignedBigInteger($pivotRole);
 
-            $table->foreign($pivotPermission)
-                  ->references('id') // permission id
-                  ->on($tableNames['permissions'])
-                  ->onDelete('cascade');
+            // 不使用外键，由程序内部处理
+            // $table->foreign($pivotPermission)
+            //       ->references('id') // permission id
+            //       ->on($tableNames['permissions'])
+            //       ->onDelete('cascade');
 
-            $table->foreign($pivotRole)
-                  ->references('id') // role id
-                  ->on($tableNames['roles'])
-                  ->onDelete('cascade');
+            // $table->foreign($pivotRole)
+            //       ->references('id') // role id
+            //       ->on($tableNames['roles'])
+            //       ->onDelete('cascade');
 
             $table->primary([$pivotPermission, $pivotRole], 'role_has_permissions_permission_id_role_id_primary');
         });
